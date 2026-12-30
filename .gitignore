@@ -1,0 +1,27 @@
+﻿node_modules/
+dist/
+*.tsbuildinfo
+.env*
+training/runs/
+training/exports/
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.venv-*/
+venv/
+
+# Training datasets and generated models
+datasets/
+runs/
+*.pt
+*.onnx
+*.engine
+
+# Local logs
+*.log
+
+# Include browser inference models
+!public/models/*.onnx
