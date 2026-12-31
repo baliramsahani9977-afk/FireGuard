@@ -8,9 +8,11 @@ health routes down.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 from io import BytesIO
 import logging
 import os
+import sys
 import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -31,6 +33,8 @@ load_dotenv(ROOT / ".env.local")
 load_dotenv(ROOT / ".env.backend")
 
 from assistant_api import router as assistant_router  # noqa: E402
+from fireguard_notifications import notification_config_status  # noqa: E402
+from notifications_api import router as notifications_router  # noqa: E402
 
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
@@ -87,9 +91,18 @@ def _load_models() -> None:
         logger.exception("Could not load the configured fire/smoke model")
 
     try:
-        if not CIGARETTE_MODEL_PATH.is_file():
-            raise FileNotFoundError(f"Cigarette model file not found: {CIGARETTE_MODEL_PATH}")
-        cigarette = YOLO(str(CIGARETTE_MODEL_PATH), task="detect")
+        cigarette_path = CIGARETTE_MODEL_PATH
+        if cigarette_path.suffix.lower() == ".onnx" and importlib.util.find_spec("onnxruntime") is None:
+            torch_fallback = cigarette_path.with_suffix(".pt")
+            if torch_fallback.is_file():
+                logger.warning(
+                    "ONNX Runtime is unavailable; using the paired cigarette PyTorch model %s",
+                    torch_fallback.name,
+                )
+                cigarette_path = torch_fallback
+        if not cigarette_path.is_file():
+            raise FileNotFoundError(f"Cigarette model file not found: {cigarette_path}")
+        cigarette = YOLO(str(cigarette_path), task="detect")
         names = _class_names(cigarette)
         if not names or any(_normalise_label(name) != "smoking" for name in names.values()):
             raise ValueError("Cigarette model metadata must identify its class as cigarette or smoking.")
@@ -104,14 +117,27 @@ def _load_models() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    load_task = asyncio.create_task(asyncio.to_thread(_load_models))
+    load_task: asyncio.Task[None] | None = None
+    email_status = notification_config_status()
+    if email_status["configured"]:
+        logger.info("SMTP email notifications are configured (cooldown %s seconds)", email_status["cooldown_seconds"])
+    else:
+        logger.warning("SMTP email notifications are unavailable: %s", email_status["message"])
+    if sys.platform == "win32":
+        # This Windows/PyTorch build can access-violate in worker threads during
+        # both torch.load and model.predict. Keep all model calls on the main
+        # thread on Windows; Render (Linux) keeps the non-blocking path.
+        logger.info("Running detection model operations on the main thread for Windows compatibility")
+        _load_models()
+    else:
+        load_task = asyncio.create_task(asyncio.to_thread(_load_models))
     try:
         yield
     finally:
-        if load_task.done():
+        if load_task is not None and load_task.done():
             await load_task
-    models["fire_smoke"] = None
-    models["cigarette"] = None
+        models["fire_smoke"] = None
+        models["cigarette"] = None
 
 
 app = FastAPI(title="FireGuard AI Detection API", lifespan=lifespan)
@@ -137,6 +163,7 @@ app.add_middleware(
     allow_credentials=False,
 )
 app.include_router(assistant_router)
+app.include_router(notifications_router)
 
 
 @app.get("/health")
@@ -207,7 +234,10 @@ async def predict(file: UploadFile = File(...)):
             temporary.write(content)
             temp_path = temporary.name
         async with inference_lock:
-            detections, width, height = await asyncio.to_thread(_run_prediction, temp_path)
+            if sys.platform == "win32":
+                detections, width, height = _run_prediction(temp_path)
+            else:
+                detections, width, height = await asyncio.to_thread(_run_prediction, temp_path)
         return {
             "success": True,
             "detections": detections,

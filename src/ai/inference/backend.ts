@@ -1,4 +1,5 @@
 import type { Detection, Hazard } from '../../types';
+import { supabase } from '../../lib/supabase';
 
 export type BackendStatus = { state: 'checking' | 'online' | 'offline' | 'model-error'; message: string };
 
@@ -10,6 +11,8 @@ let backendStatus: BackendStatus = { state: 'checking', message: 'Checking Pytho
 const listeners = new Set<() => void>();
 let healthTimer: number | undefined;
 let healthCheckRunning = false;
+let consecutiveTransportFailures = 0;
+const FAILURES_BEFORE_OFFLINE = 2;
 
 function publish(status: BackendStatus) {
   backendStatus = status;
@@ -22,6 +25,22 @@ export function subscribeBackendStatus(listener: () => void) {
 }
 
 export function getBackendStatus() { return backendStatus; }
+
+function recordTransportFailure(message: string, immediate = false) {
+  consecutiveTransportFailures += 1;
+  if (immediate || consecutiveTransportFailures >= FAILURES_BEFORE_OFFLINE) {
+    publish({ state: 'offline', message });
+  } else {
+    publish({
+      state: backendStatus.state === 'online' ? 'online' : 'checking',
+      message: `Health check missed (${consecutiveTransportFailures}/${FAILURES_BEFORE_OFFLINE}); retrying. ${message}`,
+    });
+  }
+}
+
+function recordBackendSuccess() {
+  consecutiveTransportFailures = 0;
+}
 
 export class BackendUnavailableError extends Error {
   constructor(message = 'Python detection backend is offline') {
@@ -66,13 +85,27 @@ async function responseDetail(response: Response, fallback: string): Promise<str
 export async function checkBackend() {
   if (healthCheckRunning) return;
   healthCheckRunning = true;
-  publish({ state: 'checking', message: 'Waiting for the Render backend; a sleeping service may take up to 90 seconds to wake' });
+  if (!FIREGUARD_API_URL) {
+    consecutiveTransportFailures = FAILURES_BEFORE_OFFLINE;
+    publish({ state: 'offline', message: 'VITE_FIREGUARD_API_URL is not configured for this production deployment.' });
+    healthCheckRunning = false;
+    return;
+  }
+  if (backendStatus.state !== 'online') {
+    publish({ state: 'checking', message: 'Checking the FireGuard API; a sleeping service can take time to wake' });
+  }
   try {
     // Render may take close to a minute to wake a sleeping instance. Keep the
     // UI in a checking state during that window instead of reporting offline.
     const response = await fetchBackend(`${FIREGUARD_API_URL}/health`, {}, 90000);
-    if (!response.ok) throw new Error(`Backend health check returned HTTP ${response.status}.`);
+    if (!response.ok) {
+      const detail = await responseDetail(response, `Backend health check returned HTTP ${response.status}.`);
+      if ([404, 502, 503, 504].includes(response.status)) recordTransportFailure(detail);
+      else publish({ state: 'model-error', message: detail });
+      return;
+    }
     const health = await response.json() as { status?: unknown; model_loaded?: unknown; model_errors?: Record<string, unknown> };
+    recordBackendSuccess();
     if (health.status === 'starting') {
       publish({ state: 'checking', message: 'Backend is online; detection models are loading' });
       return;
@@ -87,7 +120,7 @@ export async function checkBackend() {
     }
     publish({ state: 'online', message: 'Python detection backend and all models are ready' });
   } catch (error) {
-    if (isBackendUnavailableError(error)) publish({ state: 'offline', message: error.message });
+    if (isBackendUnavailableError(error)) recordTransportFailure(error.message);
     else publish({ state: 'model-error', message: error instanceof Error ? error.message : 'Backend health check failed' });
   } finally {
     healthCheckRunning = false;
@@ -97,7 +130,28 @@ export async function checkBackend() {
 export function startBackendHealthChecks() {
   if (typeof window === 'undefined' || healthTimer !== undefined) return;
   void checkBackend();
-  healthTimer = window.setInterval(() => void checkBackend(), 15000);
+  healthTimer = window.setInterval(() => void checkBackend(), 20000);
+}
+
+/** Ask the authenticated backend to email the configured recipient for a saved fire event. */
+export async function sendFireDetectionAlert(detectionEventId: string): Promise<'sent' | 'duplicate' | 'cooldown' | 'pending'> {
+  const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError || !session?.access_token) throw new Error('Sign in again to send a fire alert email.');
+  const response = await fetchBackend(`${FIREGUARD_API_URL}/api/notifications/fire`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${session.access_token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ detection_event_id: detectionEventId }),
+  }, 45000);
+  if (!response.ok) throw new Error(await responseDetail(response, `Fire alert email failed (HTTP ${response.status}).`));
+  const result = await response.json() as { status?: unknown };
+  if (result.status === 'sent') return 'sent';
+  if (result.status === 'cooldown') return 'cooldown';
+  if (result.status === 'pending') return 'pending';
+  if (result.status === 'duplicate') return 'duplicate';
+  throw new Error('Notification backend returned an unknown email status.');
 }
 
 function hazardFromLabel(label: unknown): Hazard | null {
@@ -125,14 +179,19 @@ export async function predictImage(file: Blob, filename = 'image.jpg'): Promise<
   try {
     response = await fetchBackend(`${FIREGUARD_API_URL}/predict`, { method: 'POST', body: form }, 45000);
   } catch (error) {
-    if (isBackendUnavailableError(error)) publish({ state: 'offline', message: error.message });
+    if (isBackendUnavailableError(error)) recordTransportFailure(error.message);
     throw error;
   }
   if (!response.ok) {
     const detail = await responseDetail(response, `Prediction request failed (HTTP ${response.status}).`);
+    if ([404, 502, 504].includes(response.status)) {
+      recordTransportFailure(detail);
+      throw new BackendUnavailableError(detail);
+    }
     if (response.status >= 500) publish({ state: 'model-error', message: detail });
     throw new Error(detail);
   }
+  recordBackendSuccess();
   let payload: PredictResponse;
   try {
     payload = await response.json() as PredictResponse;

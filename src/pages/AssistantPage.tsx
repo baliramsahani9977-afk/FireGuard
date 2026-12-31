@@ -4,13 +4,28 @@ import {useAuth} from '../auth/AuthContext';
 import {assistantApi,AssistantRequestError,type AssistantConversation,type AssistantDetection,type AssistantMessage} from '../lib/assistant';
 import './assistant.css';
 
-const suggestions=['How should I respond to a fire alarm?','Explain the latest detection','How can I reduce smoke and fire risks?'];
+const suggestions=['Latest Fire Incident','Today’s Detection Summary','Repeated Hazards','Monthly Incident Report','Common Verified Causes','Safety Recommendations'];
 const titleFrom=(text:string)=>text.trim().replace(/\s+/g,' ').slice(0,72)||'New conversation';
 const labelFor=(type:AssistantConversation['incident_type'])=>type==='smoking'?'Smoking activity':type==='general'?'General safety':`${type[0].toUpperCase()}${type.slice(1)} detection`;
 
 function AssistantBody({text}:{text:string}){
- return <div className="assistant-text">{text.split('\n').map((line,index)=><p key={`${index}-${line.slice(0,10)}`}>{line||'\u00a0'}</p>)}</div>;
+ return <div className="assistant-text">{text.split('\n').map((line,index)=>line.startsWith('- ')
+  ?<p className="assistant-answer-bullet" key={`${index}-${line.slice(0,10)}`}><AssistantInline text={line.slice(2)}/></p>
+  :line.startsWith('## ')
+   ?<h3 className="assistant-answer-heading" key={`${index}-${line.slice(0,10)}`}>{line.slice(3)}</h3>
+   :<p key={`${index}-${line.slice(0,10)}`}><AssistantInline text={line||'\u00a0'}/></p>)}</div>;
 }
+
+function AssistantInline({text}:{text:string}){
+ return <>{text.split(/(\*\*.+?\*\*)/g).map((part,index)=>part.startsWith('**')&&part.endsWith('**')
+  ?<strong key={`${index}-${part.slice(2,12)}`}>{part.slice(2,-2)}</strong>
+  :part)}</>;
+}
+
+const sourceLabel=(source:AssistantMessage['answer_source'])=>({
+ recorded_data:'Based on your saved records',general_knowledge:'General safety guidance',
+ mixed:'Saved records + safety guidance',assistant_guidance:'FireGuard guide',gemini:'Earlier model reply',
+}[source||'assistant_guidance']);
 
 export default function AssistantPage(){
  const{session,user}=useAuth();
@@ -85,11 +100,10 @@ export default function AssistantPage(){
     conversationId=conversation.id;
     setConversations(current=>[conversation,...current]);setSelectedId(conversationId);
    }
-   const result=await assistantApi.send(token,conversationId,content);
+   await assistantApi.send(token,conversationId,content);
    const refreshed=await assistantApi.conversation(token,conversationId);
    setMessages(refreshed.messages);
    setConversations(current=>current.map(item=>item.id===conversationId?refreshed.conversation:item).sort((a,b)=>b.updated_at.localeCompare(a.updated_at)));
-   if(!result.usage_recorded)setError('Reply saved, but usage tracking could not be recorded.');
   }catch(cause){
    if(conversationId){
     try{
@@ -120,7 +134,7 @@ export default function AssistantPage(){
  };
 
  return <div className="assistant-page">
-  <div className="assistant-heading"><div><div className="assistant-eyebrow">FIRE SAFETY / AI ASSISTANT</div><h1>Ask FireGuard AI</h1><p>Get practical safety guidance with your saved detection records when you choose to include one.</p></div><div className="assistant-secure"><ShieldCheck size={17}/>Private to your account</div></div>
+  <div className="assistant-heading"><div><div className="assistant-eyebrow">FIRE SAFETY / DATA ASSISTANT</div><h1>Ask FireGuard</h1><p>Answers use your signed-in detection records, verified investigations, and FireGuard’s built-in safety guide.</p></div><div className="assistant-secure"><ShieldCheck size={17}/>Private to your account</div></div>
   <div className="assistant-layout">
    <aside className="assistant-sidebar panel">
     <button className="assistant-new" onClick={startNew}><MessageSquarePlus size={17}/>New conversation</button>
@@ -133,14 +147,14 @@ export default function AssistantPage(){
     <div className="assistant-sidebar-note"><ShieldCheck size={15}/>Conversation history is linked to your signed-in account.</div>
    </aside>
    <section className="assistant-chat panel" aria-label="FireGuard AI chat">
-    <div className="assistant-chat-top"><div className="assistant-avatar"><Bot size={19}/></div><div><b>FireGuard AI</b><small>Gemini safety assistant</small></div><button className="assistant-refresh" onClick={()=>void reload()} title="Refresh history"><RefreshCw size={15}/></button></div>
+    <div className="assistant-chat-top"><div className="assistant-avatar"><Bot size={19}/></div><div><b>FireGuard</b><small>Saved data + safety guide</small></div><button className="assistant-refresh" onClick={()=>void reload()} title="Refresh history"><RefreshCw size={15}/></button></div>
     <div className="assistant-messages">
      {!messages.length&&!loading&&<div className="assistant-welcome"><div className="assistant-welcome-icon"><Bot size={24}/></div><h2>{selected?'Continue your conversation':'How can I help you stay safer?'}</h2><p>Ask about fire prevention, smoke hazards, evacuation basics, or what a recorded model detection means.</p>
       {!selected&&detections.length>0&&<label className="assistant-detection-picker">Include a saved detection (optional)<select value={detectionId} onChange={event=>setDetectionId(event.target.value)}><option value="">No detection context</option>{detections.slice(0,30).map(item=><option key={item.id} value={item.id}>{item.type} · {new Date(item.latest_confirmed_at).toLocaleString()} · {Math.round(item.confidence*100)}%</option>)}</select></label>}
       <div className="assistant-suggestions">{suggestions.map(item=><button key={item} onClick={()=>void submit(item)} disabled={sending}>{item}<ChevronRight size={14}/></button>)}</div>
      </div>}
-     {messages.map(message=><div className={`assistant-message ${message.role}`} key={message.id}><div className="assistant-message-label">{message.role==='assistant'?'FIREGUARD AI':'YOU'}</div><AssistantBody text={message.content}/></div>)}
-     {sending&&<div className="assistant-message assistant"><div className="assistant-message-label">FIREGUARD AI</div><div className="assistant-thinking"><i/><i/><i/>Thinking through your question…</div></div>}
+     {messages.map(message=><div className={`assistant-message ${message.role}`} key={message.id}><div className="assistant-message-label">{message.role==='assistant'?'FIREGUARD':'YOU'}</div>{message.role==='assistant'&&<div className="assistant-source">{sourceLabel(message.answer_source)}</div>}<AssistantBody text={message.content}/></div>)}
+     {sending&&<div className="assistant-message assistant"><div className="assistant-message-label">FIREGUARD</div><div className="assistant-thinking"><i/><i/><i/>Checking saved data and safety guidance…</div></div>}
      {error&&<div className="assistant-error" role="alert"><span>{error}</span>{retryId&&<button onClick={()=>void retry()} disabled={sending}>Retry answer</button>}</div>}
      <div ref={node=>{endRef.current=node}}/>
     </div>

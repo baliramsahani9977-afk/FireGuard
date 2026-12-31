@@ -18,7 +18,19 @@ services:
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
-      - key: GEMINI_API_KEY
+      - key: SMTP_HOST
         sync: false
-      - key: GEMINI_MODEL
-        value: gemini-3.8-flash
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM_EMAIL
+        sync: false
+      - key: FIRE_ALERT_EMAIL
+        sync: false
+      - key: FIRE_ALERT_COOLDOWN_SECONDS
+        value: "300"
+      - key: FIRE_ALERT_INCIDENT_RESET_SECONDS
+        value: "120"

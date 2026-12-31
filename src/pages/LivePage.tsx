@@ -162,8 +162,10 @@ export default function LivePage(){
     {cameraState==='running'&&!paused&&sampleCount>=2&&detections.length===0&&<div className="nohit">No confirmed model boxes in recent frames. A hazard may still be missed.</div>}
    </div>
    <div className="panelhead perf"><span>Camera: {cameraLabel} · Permission: {permission}</span><span>AI: {aiMessage}</span></div>
-   <div className="panelhead perf"><span>Inference latency: {latency?`${latency} ms`:'—'}</span><span>Processed FPS: {fps||'—'} · Frames analyzed: {sampleCount}</span><span>Browser dropped frames: {dropped===null?'—':dropped}</span><span>JS agent memory: {memoryMb===null?'unavailable':`${memoryMb} MB`}</span></div>
+   <div className="panelhead perf"><span>Inference latency: {latency?`${latency} ms`:'—'}</span><span>Processed FPS: {fps||'—'} · Frames analyzed: {sampleCount}</span><span>Browser dropped frames: {dropped===null?'—':dropped}</span><span>Browser memory: {memoryMb===null?'not exposed':`${memoryMb} MB`}</span></div>
    {backend.state==='offline'&&<div className="note">Python backend is offline: {backend.message} {model.state==='ready'?(cameraState==='running'?'Local ONNX camera inference is active.':'Local ONNX inference is ready and will be used when the camera starts.'):'Local ONNX inference is not ready yet.'}</div>}
+   {!window.isSecureContext&&<div className="note">This page is using an insecure HTTP address. Open FireGuard through HTTPS or http://localhost so the browser can grant camera access. HTTP LAN addresses cannot use the camera.</div>}
+   {permission==='denied'&&<div className="note">Camera access is blocked by your browser. Open this site’s browser permissions, set Camera to Allow, then reload FireGuard and press Start camera.</div>}
    {backend.state==='model-error'&&<div className="error"><AlertTriangle size={16}/> Backend status: {backend.message}</div>}
    {model.state==='error'&&backend.state!=='online'&&<div className="error"><AlertTriangle size={16}/> Local ONNX fallback unavailable: {model.message}</div>}
    <label className="settingrow inferencecontrol">Minimum interval between model samples<select value={sampleInterval} onChange={e=>setSampleInterval(Number(e.target.value))}><option value={250}>250 ms</option><option value={500}>500 ms</option><option value={1000}>1,000 ms</option></select></label>

@@ -6,6 +6,7 @@ export type AssistantConversation={
 };
 export type AssistantMessage={
  id:string;conversation_id:string;user_id:string;role:'user'|'assistant';content:string;created_at:string;
+ answer_source?:'recorded_data'|'general_knowledge'|'mixed'|'assistant_guidance'|'gemini';
 };
 export type AssistantDetection={
  id:string;type:'fire'|'smoke'|'smoking';detected_at:string;latest_confirmed_at:string;
@@ -45,7 +46,7 @@ export const assistantApi={
  conversation:(token:string,id:string)=>request<{conversation:AssistantConversation;messages:AssistantMessage[]}>(`/api/assistant/conversations/${id}`,token),
  detections:(token:string)=>request<AssistantDetection[]>('/api/assistant/detections',token),
  create:(token:string,input:{title:string;incident_type:AssistantConversation['incident_type'];detection_id?:string})=>request<AssistantConversation>('/api/assistant/conversations',token,{method:'POST',body:JSON.stringify(input)}),
- send:(token:string,id:string,content:string)=>request<{message:AssistantMessage;usage_recorded:boolean}>(`/api/assistant/conversations/${id}/messages`,token,{method:'POST',body:JSON.stringify({content})}),
- retry:(token:string,id:string)=>request<{message:AssistantMessage;usage_recorded:boolean}>(`/api/assistant/conversations/${id}/retry`,token,{method:'POST'}),
+ send:(token:string,id:string,content:string)=>request<{message:AssistantMessage;usage_recorded:boolean;answer_source:NonNullable<AssistantMessage['answer_source']>}>(`/api/assistant/conversations/${id}/messages`,token,{method:'POST',body:JSON.stringify({content,time_zone:Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Kolkata'})}),
+ retry:(token:string,id:string)=>request<{message:AssistantMessage;usage_recorded:boolean;answer_source:NonNullable<AssistantMessage['answer_source']>}>(`/api/assistant/conversations/${id}/retry`,token,{method:'POST',body:JSON.stringify({time_zone:Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Kolkata'})}),
  remove:(token:string,id:string)=>request<void>(`/api/assistant/conversations/${id}`,token,{method:'DELETE'}),
 };

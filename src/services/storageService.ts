@@ -1,5 +1,6 @@
 import type {Detection,EventRecord} from '../types';
 import {supabase} from '../lib/supabase';
+import {sendFireDetectionAlert} from '../ai/inference/backend';
 
 const LEGACY_KEY='fireguard.events';
 const KEY_PREFIX='fireguard.events.v1:';
@@ -18,7 +19,29 @@ function syncInsert(events:EventRecord[],userId:string){
   id:event.id,user_id:userId,type:event.type,detected_at:event.firstDetectedAt||event.timestamp,
   latest_confirmed_at:event.latestConfirmedAt||event.timestamp,confidence:event.confidence,
   source:event.source,acknowledged:event.acknowledged,
- }))).then(({error})=>{if(error)reportCloudError(error)});
+ }))).select('id').then(({error})=>{
+  if(error){
+   reportCloudError(error);
+   for(const event of events){
+    if(event.type==='fire')window.dispatchEvent(new CustomEvent('fireguard-email-result',{detail:{eventId:event.id,status:'failed',message:'The fire detection could not be saved to the signed-in account, so email delivery was skipped.'}}));
+   }
+   return;
+  }
+  for(const event of events){
+   if(event.type!=='fire')continue;
+   void sendFireDetectionAlert(event.id).then(result=>{
+    if(result==='sent'||result==='duplicate'){
+     window.dispatchEvent(new CustomEvent('fireguard-email-result',{detail:{eventId:event.id,status:'sent'}}));
+     return;
+    }
+    const message=result==='cooldown'?'Email was suppressed by the fire-alert cooldown.':'An email for this fire event is already being processed.';
+    window.dispatchEvent(new CustomEvent('fireguard-email-result',{detail:{eventId:event.id,status:'failed',message}}));
+   }).catch(alertError=>{
+    const message=alertError instanceof Error?alertError.message:'Email service could not send this alert.';
+    window.dispatchEvent(new CustomEvent('fireguard-email-result',{detail:{eventId:event.id,status:'failed',message}}));
+   });
+  }
+ });
 }
 
 function syncUpdates(events:EventRecord[],userId:string){
