@@ -2,7 +2,7 @@ import type {Detection,Hazard} from '../../types';
 
 export type BackendStatus={state:'checking'|'online'|'offline'|'model-error';message:string};
 
-const configuredUrl=import.meta.env.VITE_FIREGUARD_API_URL?.trim()||'http://127.0.0.1:8000';
+const configuredUrl=import.meta.env.VITE_FIREGUARD_API_URL?.trim()||(import.meta.env.DEV?'http://127.0.0.1:8000':'');
 export const FIREGUARD_API_URL=configuredUrl.replace(/\/+$/,'');
 
 let backendStatus:BackendStatus={state:'checking',message:'Checking Python detection backend'};
@@ -30,6 +30,7 @@ export function isBackendUnavailableError(error:unknown):error is BackendUnavail
 }
 
 async function fetchWithTimeout(url:string,init:RequestInit={},timeoutMs=5000){
+ if(!FIREGUARD_API_URL)throw new BackendUnavailableError('VITE_FIREGUARD_API_URL is not configured for this production deployment.');
  const controller=new AbortController();
  const timeout=window.setTimeout(()=>controller.abort(),timeoutMs);
  try{return await fetch(url,{...init,signal:controller.signal})}

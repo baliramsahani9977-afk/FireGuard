@@ -8,7 +8,7 @@ function readableAuthError(message:string){
  const normalized=message.toLowerCase();
  if(normalized.includes('invalid login credentials'))return 'Email or password was not recognized.';
  if(normalized.includes('user already registered'))return 'An account with this email already exists. Sign in instead.';
- if(normalized.includes('email not confirmed'))return 'Confirm your email using the link we sent, then sign in.';
+ if(normalized.includes('email not confirmed'))return 'Email confirmation is enabled in Supabase. Turn off Confirm email in Authentication settings to allow direct login after signup.';
  return message;
 }
 
@@ -25,8 +25,7 @@ export default function AuthPage(){
   event.preventDefault();setBusy(true);setError('');setMessage('');
   try{
    if(mode==='signin'){await signIn(email,password);navigate(destination,{replace:true})}
-   else if(await signUp(email,password)){navigate(destination,{replace:true})}
-   else setMessage('Account created. Check your email for a confirmation link, then sign in.');
+   else{await signUp(email,password);navigate(destination,{replace:true})}
   }catch(e){setError(readableAuthError(e instanceof Error?e.message:'Authentication failed. Please try again.'))}
   finally{setBusy(false)}
  };

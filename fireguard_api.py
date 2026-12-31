@@ -5,14 +5,25 @@ from huggingface_hub import hf_hub_download
 import tempfile
 import os
 
+from dotenv import load_dotenv
+
+load_dotenv(os.path.join(os.path.dirname(__file__), ".env.local"))
+load_dotenv(os.path.join(os.path.dirname(__file__), ".env.backend"))
+
+from assistant_api import router as assistant_router
+
 app = FastAPI(title="FireGuard AI Detection API")
+
+configured_origins = os.getenv("FIREGUARD_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+allowed_origins = [origin.strip() for origin in configured_origins.split(",") if origin.strip()]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=allowed_origins,
     allow_methods=["*"],
-    allow_headers=["*"]
+    allow_headers=["*"],
 )
+app.include_router(assistant_router)
 
 print("Loading FireGuard YOLO model...")
 MODEL_PATH = hf_hub_download(

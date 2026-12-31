@@ -1,6 +1,7 @@
 import {createContext,useCallback,useContext,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import type {Session,User} from '@supabase/supabase-js';
 import {supabase} from '../lib/supabase';
+import {setEventStorageUser} from '../services/storageService';
 
 export type Profile={id:string;display_name:string|null;created_at:string};
 type AuthContextValue={
@@ -46,6 +47,7 @@ export function AuthProvider({children}:{children:ReactNode}){
    sawAuthEvent=true;
    if(event==='SIGNED_OUT'&&hadSession.current)setNotice('Your session ended. Sign in to continue.');
    hadSession.current=Boolean(nextSession);
+   setEventStorageUser(nextSession?.user.id??null);
    setSession(nextSession);
    setLoading(false);
    if(event==='SIGNED_IN')setNotice('');
@@ -63,6 +65,7 @@ export function AuthProvider({children}:{children:ReactNode}){
    if(error)setNotice('Your saved session could not be restored. Please sign in again.');
    setSession(data.session);
    hadSession.current=Boolean(data.session);
+   setEventStorageUser(data.session?.user.id??null);
    setLoading(false);
    if(data.session)void loadProfile(data.session.user.id);
   }).catch(()=>{
@@ -78,7 +81,12 @@ export function AuthProvider({children}:{children:ReactNode}){
  const signUp=useCallback(async(email:string,password:string)=>{
   const {data,error}=await supabase.auth.signUp({email:email.trim(),password});
   if(error)throw error;
-  return Boolean(data.session);
+  if(data.session)return true;
+  // When email confirmation is disabled, signup should normally return a
+  // session. Fall back to password sign-in for projects that omit it there.
+  const {error:signInError}=await supabase.auth.signInWithPassword({email:email.trim(),password});
+  if(signInError)throw signInError;
+  return true;
  },[]);
  const signOut=useCallback(async()=>{
   const {error}=await supabase.auth.signOut();

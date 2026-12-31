@@ -28,7 +28,15 @@ The model is published by Max Nikonov in the [Firewatch repository](https://gith
 
 ## Python detection backend
 
-Start the existing FastAPI service with `python fireguard_api.py` in the project environment. The frontend checks `/health` and sends still-image files and sampled camera frames to `/predict` as multipart field `file`. Configure the API origin with `VITE_FIREGUARD_API_URL`; `.env.example` shows the localhost development default. Restart Vite after changing the environment variable. If the API is offline, image and live-camera analysis fall back to the bundled ONNX model when available. Video analysis stays local.
+Install the backend dependencies from `requirements.txt`, then start the existing FastAPI service with `uvicorn fireguard_api:app --host 0.0.0.0 --port 8000`. The frontend checks `/health` and sends still-image files and sampled camera frames to `/predict` as multipart field `file`. Configure `VITE_FIREGUARD_API_URL` to the reachable API origin; `.env.example` shows the localhost development default. Production builds need this value set to the deployed HTTPS API. If the API is offline, image and live-camera analysis fall back to the bundled ONNX model when available. Video analysis stays local.
+
+## AI Assistant
+
+The authenticated `/assistant` page uses the FastAPI routes under `/api/assistant`. The API verifies each Supabase access token with Supabase Auth, checks the authenticated owner for every conversation and detection lookup, and calls Gemini from the backend. Detection records continue to work in per-account browser storage and are synced to the signed-in user's `detection_events` rows when Supabase is configured. The assistant treats those model records as uncertain signals, not verified incidents.
+
+Keep the browser's Supabase URL and publishable key in `.env.local` (the URL may be the project URL or its `/rest/v1/` endpoint). Copy `.env.backend.example` to `.env.backend` on the backend host and set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and `GEMINI_API_KEY` there. Never put the service-role or Gemini key in a `VITE_*` variable or a frontend deployment setting. Set `GEMINI_MODEL` if you want a different available Gemini model. Add the deployed frontend origin to `FIREGUARD_CORS_ORIGINS` and set the production `VITE_FIREGUARD_API_URL` to the deployed backend origin.
+
+For a fresh Supabase project, run `supabase/migrations/001_initial_schema.sql` and then `supabase/migrations/002_assistant_and_detection_schema.sql` in the SQL Editor. These migrations create the profile signup trigger, conversation/message/usage records, detection records, ownership policies and the required grants. The assistant is not connected to live Gemini or cloud history until those migrations have been applied and the FastAPI service is deployed with its backend-only keys.
 
 ## Evaluation evidence and limits
 

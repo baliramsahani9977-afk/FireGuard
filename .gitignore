@@ -5,6 +5,7 @@ dist/
 training/runs/
 training/exports/
 !.env.example
+!.env.backend.example
 
 # Python
 __pycache__/
