@@ -1,4 +1,4 @@
-﻿import {useEffect,useRef,useState,useSyncExternalStore} from 'react';
+import {useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {AlertTriangle,Camera,Pause,Play,RotateCw,ShieldCheck,Square,Volume2,VolumeX} from 'lucide-react';
 import {Link} from 'react-router-dom';
 import {addDetections,getEvents} from '../services/storageService';
@@ -111,13 +111,13 @@ export default function LivePage(){
       source='local ONNX fallback';result=await detect(video);
      }
     }else{source='local ONNX fallback';result=await detect(video)}
-    const cigaretteResult=await detectCigarette(video).catch(error=>{if(!cigaretteErrorLogged.current){console.warn('Cigarette model unavailable:',error);cigaretteErrorLogged.current=true;}return [] as Detection[]});
+    const cigaretteResult=source==='Python backend'?[]:await detectCigarette(video).catch(error=>{if(!cigaretteErrorLogged.current){console.warn('Cigarette model unavailable:',error);cigaretteErrorLogged.current=true;}return [] as Detection[]});
      const confirmed=confirmer.current.update([...result,...cigaretteResult]),finished=performance.now();
     if(cancelled)return;
     setDetections(confirmed);setLatency(Math.round(finished-started));setSampleCount(n=>n+1);
     sampleTimes.current=[...sampleTimes.current.filter(t=>finished-t<10000),finished];
     const windowStart=Math.max(startTime.current,finished-10000);setFps(Math.round(sampleTimes.current.length/Math.max(.001,(finished-windowStart)/1000)*10)/10);
-    addDetections(confirmed,'Camera');setAiMessage(`Inference active Â· ${source}`);
+    addDetections(confirmed,'Camera');setAiMessage(`Inference active · ${source}`);
    })().catch(e=>{if(!cancelled){setError(`Inference failed: ${e instanceof Error?e.message:String(e)}`);setAiMessage('Inference error')}}).finally(()=>{
     busyRef.current=false;if(!cancelled)schedule();
    });
@@ -157,13 +157,13 @@ export default function LivePage(){
   <div className="title"><div><div className="eyebrow">MONITORING / CAMERA</div><h1>Live monitoring</h1><p>{CONFIRMATION_TEXT} A quiet frame does not prove a scene is safe.</p></div><div className="headright"><span className="pill"><i/>CAMERA {cameraLabel}</span><span className={'pill '+(backend.state==='online'?'green':backend.state==='offline'||backend.state==='model-error'?'amber':'neutral')}><i/>BACKEND {backendLabel}</span><span className={'pill '+(model.state==='ready'?'green':model.state==='error'?'amber':'neutral')}><i/>LOCAL MODEL {modelLabel}</span></div></div>
   <div className="panel">
    <div ref={cameraRef} className="camera"><video ref={videoRef} muted playsInline/><div className="camstatus"><i className={cameraState==='running'&&!paused?'live':''}/>{cameraState==='running'?(paused?'PAUSED':'LIVE CAMERA'):cameraState==='starting'?'STARTING CAMERA':'CAMERA INACTIVE'}</div>
-    {cameraState==='running'&&<div className="cameraoverlay" style={{left:`${geometry.left}%`,top:`${geometry.top}%`,width:`${geometry.width}%`,height:`${geometry.height}%`}}>{detections.map((d,i)=><div key={`${d.type}-${i}`} className={'box '+d.type} style={{left:`${d.x*100}%`,top:`${d.y*100}%`,width:`${d.width*100}%`,height:`${d.height*100}%`}}><span>{d.type.toUpperCase()} Â· {(d.confidence*100).toFixed(0)}%</span></div>)}</div>}
+    {cameraState==='running'&&<div className="cameraoverlay" style={{left:`${geometry.left}%`,top:`${geometry.top}%`,width:`${geometry.width}%`,height:`${geometry.height}%`}}>{detections.map((d,i)=><div key={`${d.type}-${i}`} className={'box '+d.type} style={{left:`${d.x*100}%`,top:`${d.y*100}%`,width:`${d.width*100}%`,height:`${d.height*100}%`}}><span>{d.type.toUpperCase()} · {(d.confidence*100).toFixed(0)}%</span></div>)}</div>}
     {cameraState!=='running'&&<div className="camempty"><Camera size={34}/><span>Camera preview appears here</span></div>}
     {cameraState==='running'&&!paused&&sampleCount>=2&&detections.length===0&&<div className="nohit">No confirmed model boxes in recent frames. A hazard may still be missed.</div>}
    </div>
-   <div className="panelhead perf"><span>Camera: {cameraLabel} Â· Permission: {permission}</span><span>AI: {aiMessage}</span></div>
-   <div className="panelhead perf"><span>Inference latency: {latency?`${latency} ms`:'â€”'}</span><span>Processed FPS: {fps||'â€”'} Â· Frames analyzed: {sampleCount}</span><span>Browser dropped frames: {dropped===null?'â€”':dropped}</span><span>JS agent memory: {memoryMb===null?'unavailable':`${memoryMb} MB`}</span></div>
-   {backend.state==='offline'&&<div className="note">Python backend is offline. Camera analysis will use the local ONNX model when it is ready.</div>}
+   <div className="panelhead perf"><span>Camera: {cameraLabel} · Permission: {permission}</span><span>AI: {aiMessage}</span></div>
+   <div className="panelhead perf"><span>Inference latency: {latency?`${latency} ms`:'—'}</span><span>Processed FPS: {fps||'—'} · Frames analyzed: {sampleCount}</span><span>Browser dropped frames: {dropped===null?'—':dropped}</span><span>JS agent memory: {memoryMb===null?'unavailable':`${memoryMb} MB`}</span></div>
+   {backend.state==='offline'&&<div className="note">Python backend is offline: {backend.message} {model.state==='ready'?(cameraState==='running'?'Local ONNX camera inference is active.':'Local ONNX inference is ready and will be used when the camera starts.'):'Local ONNX inference is not ready yet.'}</div>}
    {backend.state==='model-error'&&<div className="error"><AlertTriangle size={16}/> Backend status: {backend.message}</div>}
    {model.state==='error'&&backend.state!=='online'&&<div className="error"><AlertTriangle size={16}/> Local ONNX fallback unavailable: {model.message}</div>}
    <label className="settingrow inferencecontrol">Minimum interval between model samples<select value={sampleInterval} onChange={e=>setSampleInterval(Number(e.target.value))}><option value={250}>250 ms</option><option value={500}>500 ms</option><option value={1000}>1,000 ms</option></select></label>

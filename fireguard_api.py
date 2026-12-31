@@ -1,82 +1,222 @@
-﻿from fastapi import FastAPI, UploadFile, File
-from fastapi.middleware.cors import CORSMiddleware
-from ultralytics import YOLO
-from huggingface_hub import hf_hub_download
-import tempfile
+"""FireGuard detection and authenticated assistant API.
+
+Model loading happens once during application startup. A model download error is
+reported by health checks and prediction requests without taking assistant or
+health routes down.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from io import BytesIO
+import logging
 import os
+import tempfile
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
 
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
+from huggingface_hub import hf_hub_download
+from PIL import Image, UnidentifiedImageError
+from ultralytics import YOLO
 
-load_dotenv(os.path.join(os.path.dirname(__file__), ".env.local"))
-load_dotenv(os.path.join(os.path.dirname(__file__), ".env.backend"))
+logger = logging.getLogger("fireguard.api")
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper())
 
-from assistant_api import router as assistant_router
+ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT / ".env.local")
+load_dotenv(ROOT / ".env.backend")
 
-app = FastAPI(title="FireGuard AI Detection API")
+from assistant_api import router as assistant_router  # noqa: E402
 
-configured_origins = os.getenv("FIREGUARD_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
-allowed_origins = [origin.strip() for origin in configured_origins.split(",") if origin.strip()]
+MAX_IMAGE_BYTES = 20 * 1024 * 1024
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+FIRE_SMOKE_REPO = os.getenv("FIREGUARD_MODEL_REPO", "rabahdev/fire-smoke-yolov8n")
+FIRE_SMOKE_FILENAME = os.getenv("FIREGUARD_MODEL_FILENAME", "best.pt")
+CIGARETTE_MODEL_PATH = Path(
+    os.getenv("FIREGUARD_CIGARETTE_MODEL_PATH", str(ROOT / "public" / "models" / "cigarette_detector.onnx"))
+)
+HF_TOKEN = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_HUB_TOKEN") or None
+
+models: dict[str, YOLO | None] = {"fire_smoke": None, "cigarette": None}
+model_errors: dict[str, str | None] = {"fire_smoke": None, "cigarette": None}
+inference_lock = asyncio.Lock()
+model_load_complete = False
+
+
+def _class_names(model: YOLO) -> dict[int, str]:
+    names: Any = model.names
+    if isinstance(names, list):
+        return {index: str(name) for index, name in enumerate(names)}
+    if isinstance(names, dict):
+        return {int(index): str(name) for index, name in names.items()}
+    raise ValueError("Model metadata does not contain a supported class-name map.")
+
+
+def _normalise_label(label: str) -> str:
+    value = label.strip().lower().replace("_", " ").replace("-", " ")
+    if value in {"fire", "flame"}:
+        return "fire"
+    if value in {"smoke", "smoking smoke"}:
+        return "smoke"
+    if "cigarette" in value or value in {"smoking", "smoker"}:
+        return "smoking"
+    return ""
+
+
+def _load_models() -> None:
+    """Load and validate model labels once, outside request handling."""
+    global model_load_complete
+    try:
+        fire_smoke_path = hf_hub_download(
+            repo_id=FIRE_SMOKE_REPO,
+            filename=FIRE_SMOKE_FILENAME,
+            token=HF_TOKEN,
+        )
+        fire_smoke = YOLO(fire_smoke_path)
+        mapped = {_normalise_label(name) for name in _class_names(fire_smoke).values()}
+        if not {"fire", "smoke"}.issubset(mapped):
+            raise ValueError("Configured fire/smoke model metadata must contain both fire and smoke classes.")
+        models["fire_smoke"] = fire_smoke
+        logger.info("Loaded fire/smoke model %s with validated labels %s", FIRE_SMOKE_REPO, _class_names(fire_smoke))
+    except Exception as exc:  # Keep the API and assistant available if model hosting is unavailable.
+        model_errors["fire_smoke"] = type(exc).__name__
+        logger.exception("Could not load the configured fire/smoke model")
+
+    try:
+        if not CIGARETTE_MODEL_PATH.is_file():
+            raise FileNotFoundError(f"Cigarette model file not found: {CIGARETTE_MODEL_PATH}")
+        cigarette = YOLO(str(CIGARETTE_MODEL_PATH), task="detect")
+        names = _class_names(cigarette)
+        if not names or any(_normalise_label(name) != "smoking" for name in names.values()):
+            raise ValueError("Cigarette model metadata must identify its class as cigarette or smoking.")
+        models["cigarette"] = cigarette
+        logger.info("Loaded cigarette model with validated labels %s", names)
+    except Exception as exc:
+        model_errors["cigarette"] = type(exc).__name__
+        logger.exception("Could not load the configured cigarette model")
+    finally:
+        model_load_complete = True
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    load_task = asyncio.create_task(asyncio.to_thread(_load_models))
+    try:
+        yield
+    finally:
+        if load_task.done():
+            await load_task
+    models["fire_smoke"] = None
+    models["cigarette"] = None
+
+
+app = FastAPI(title="FireGuard AI Detection API", lifespan=lifespan)
+
+raw_origins = os.getenv("FIREGUARD_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+allowed_origins = [origin.strip().rstrip("/") for origin in raw_origins.split(",") if origin.strip()]
+if not allowed_origins or "*" in allowed_origins:
+    raise RuntimeError("FIREGUARD_CORS_ORIGINS must contain explicit frontend origins; wildcard origins are not allowed.")
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
+    allow_credentials=False,
 )
 app.include_router(assistant_router)
 
-print("Loading FireGuard YOLO model...")
-MODEL_PATH = hf_hub_download(
-    repo_id="rabahdev/fire-smoke-yolov8n",
-    filename="best.pt"
-)
-model = YOLO(MODEL_PATH)
-print("MODEL READY:", model.names)
 
 @app.get("/health")
-def health():
+async def health():
+    loaded = {name: model is not None for name, model in models.items()}
+    ready = all(loaded.values())
     return {
-        "status": "online",
-        "model_loaded": True,
-        "classes": model.names
+        "status": "online" if ready else "starting" if not model_load_complete else "degraded",
+        "model_loaded": ready,
+        "models": loaded,
+        "model_errors": {name: error for name, error in model_errors.items() if error},
+        "classes": {"fire_smoke": ["fire", "smoke"], "cigarette": ["smoking"]},
     }
+
+
+def _run_prediction(path: str) -> tuple[list[dict[str, Any]], int, int]:
+    fire_smoke = models["fire_smoke"]
+    cigarette = models["cigarette"]
+    if fire_smoke is None or cigarette is None:
+        raise RuntimeError("All detection models are not ready.")
+
+    with Image.open(path) as image:
+        width, height = image.size
+
+    detections: list[dict[str, Any]] = []
+    for model, threshold in ((fire_smoke, 0.25), (cigarette, 0.25)):
+        results = model.predict(source=path, conf=threshold, verbose=False)
+        for result in results:
+            names = _class_names(model)
+            for box in result.boxes:
+                class_id = int(box.cls[0])
+                label = names.get(class_id, "")
+                category = _normalise_label(label)
+                if not category:
+                    continue
+                coordinates = [round(float(value), 2) for value in box.xyxy[0].tolist()]
+                detections.append({
+                    "class": category,
+                    "confidence": round(float(box.conf[0]), 4),
+                    "box": coordinates,
+                })
+    return detections, width, height
+
 
 @app.post("/predict")
 async def predict(file: UploadFile = File(...)):
-    suffix = os.path.splitext(file.filename or "image.jpg")[1] or ".jpg"
-    path = None
+    if file.content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=415, detail="Upload a JPEG, PNG, or WebP image.")
+    if models["fire_smoke"] is None or models["cigarette"] is None:
+        raise HTTPException(status_code=503, detail="Detection models are not ready. Check GET /health for model status.")
+
+    content = await file.read(MAX_IMAGE_BYTES + 1)
+    if not content:
+        raise HTTPException(status_code=400, detail="The uploaded image is empty.")
+    if len(content) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Image exceeds the 20 MB upload limit.")
 
     try:
-        content = await file.read()
-        if not content:
-            return {"error": "Empty image uploaded"}
+        with Image.open(BytesIO(content)) as image:
+            image.verify()
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="The uploaded file is not a valid supported image.") from exc
 
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temp:
-            temp.write(content)
-            path = temp.name
-
-        results = model.predict(source=path, conf=0.25, verbose=False)
-
-        detections = []
-        for result in results:
-            for box in result.boxes:
-                detections.append({
-                    "class": model.names[int(box.cls[0])],
-                    "confidence": round(float(box.conf[0]), 4),
-                    "box": [round(float(v), 2) for v in box.xyxy[0].tolist()]
-                })
-
+    suffix = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}[file.content_type]
+    temp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", suffix=suffix, delete=False) as temporary:
+            temporary.write(content)
+            temp_path = temporary.name
+        async with inference_lock:
+            detections, width, height = await asyncio.to_thread(_run_prediction, temp_path)
         return {
             "success": True,
             "detections": detections,
             "count": len(detections),
-            "image_width": results[0].orig_shape[1],
-            "image_height": results[0].orig_shape[0]
+            "image_width": width,
+            "image_height": height,
+            "models": ["fire_smoke", "cigarette"],
         }
-
-    except Exception as e:
-        return {"success": False, "error": str(e)}
-
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Image prediction failed")
+        raise HTTPException(status_code=500, detail="Image analysis failed. Check backend logs for the model error.") from exc
     finally:
-        if path and os.path.exists(path):
-            os.remove(path)
+        await file.close()
+        if temp_path:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                logger.warning("Temporary image cleanup failed")

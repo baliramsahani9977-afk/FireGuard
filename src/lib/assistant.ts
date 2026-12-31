@@ -1,4 +1,4 @@
-import {FIREGUARD_API_URL} from '../ai/inference/backend';
+import {fetchBackend,FIREGUARD_API_URL} from '../ai/inference/backend';
 
 export type AssistantConversation={
  id:string;user_id:string;title:string;incident_type:'fire'|'smoke'|'smoking'|'general';
@@ -20,10 +20,11 @@ async function request<T>(path:string,token:string,init:RequestInit={}):Promise<
  if(!FIREGUARD_API_URL)throw new AssistantRequestError('The FireGuard API URL is not configured for this deployment.',0);
  let response:Response;
  try{
-  response=await fetch(`${FIREGUARD_API_URL}${path}`,{
+  response=await fetchBackend(`${FIREGUARD_API_URL}${path}`,{
    ...init,headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json',...init.headers},
-  });
- }catch{
+  },60000);
+ }catch(error){
+  if(error instanceof Error)throw new AssistantRequestError(error.message,0);
   throw new AssistantRequestError('Can’t reach the FireGuard API. Check the backend address and try again.',0);
  }
  if(response.status===204)return undefined as T;

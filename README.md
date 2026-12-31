@@ -28,7 +28,7 @@ The model is published by Max Nikonov in the [Firewatch repository](https://gith
 
 ## Python detection backend
 
-Install the backend dependencies from `requirements.txt`, then start the existing FastAPI service with `uvicorn fireguard_api:app --host 0.0.0.0 --port 8000`. The frontend checks `/health` and sends still-image files and sampled camera frames to `/predict` as multipart field `file`. Configure `VITE_FIREGUARD_API_URL` to the reachable API origin; `.env.example` shows the localhost development default. Production builds need this value set to the deployed HTTPS API. If the API is offline, image and live-camera analysis fall back to the bundled ONNX model when available. Video analysis stays local.
+Install the backend dependencies from `requirements.txt`, then start the FastAPI service with `uvicorn fireguard_api:app --host 0.0.0.0 --port 8000`. It validates the fire/smoke model's actual class names and the cigarette ONNX metadata at startup, then exposes all three classes from `/predict`. The frontend checks `/health` and sends still-image files and sampled camera frames to `/predict` as multipart field `file`. Configure `VITE_FIREGUARD_API_URL` to the reachable API origin; `.env.example` shows the localhost development default. Production builds need this value set to the deployed HTTPS API. If the API is offline, image and live-camera analysis fall back to the bundled ONNX models when available. Video analysis stays local. See [DEPLOYMENT.md](DEPLOYMENT.md) for Render and Vercel setup and required environment variables.
 
 ## AI Assistant
 
