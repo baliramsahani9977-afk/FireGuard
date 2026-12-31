@@ -118,7 +118,15 @@ async def _db_request(method: str, table: str, *, params: dict[str, str] | None 
         logger.warning("Supabase database request failed: %s %s", method, table)
         raise HTTPException(status_code=503, detail="Assistant database is temporarily unavailable.") from exc
     if response.status_code >= 400:
-        logger.error("Supabase database returned HTTP %s for %s %s", response.status_code, method, table)
+        try:
+            database_error = response.json()
+        except (ValueError, json.JSONDecodeError):
+            database_error = {}
+        database_code = database_error.get("code") if isinstance(database_error, dict) else None
+        if method == "GET" and table == "detection_events" and response.status_code == 404 and database_code == "PGRST205":
+            logger.warning("Supabase detection_events table is missing; returning no optional detection context")
+            return []
+        logger.error("Supabase database returned HTTP %s code %s for %s %s", response.status_code, database_code, method, table)
         raise HTTPException(status_code=503, detail="Assistant data could not be saved or loaded.")
     if not response.content:
         return None

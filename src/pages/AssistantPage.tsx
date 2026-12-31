@@ -22,6 +22,7 @@ export default function AssistantPage(){
  const[detectionId,setDetectionId]=useState('');
  const[draft,setDraft]=useState('');
  const[loading,setLoading]=useState(true);
+ const[detectionWarning,setDetectionWarning]=useState('');
  const[sending,setSending]=useState(false);
  const[error,setError]=useState('');
  const[retryId,setRetryId]=useState<string|null>(null);
@@ -33,8 +34,15 @@ export default function AssistantPage(){
   if(!token){setLoading(false);return}
   setLoading(true);setError('');
   try{
-   const[items,records]=await Promise.all([assistantApi.conversations(token),assistantApi.detections(token)]);
-   setConversations(items);setDetections(records);
+   const[itemsResult,recordsResult]=await Promise.allSettled([assistantApi.conversations(token),assistantApi.detections(token)]);
+   if(itemsResult.status==='rejected')throw itemsResult.reason;
+   const items=itemsResult.value;
+   setConversations(items);
+   if(recordsResult.status==='fulfilled'){
+    setDetections(recordsResult.value);setDetectionWarning('');
+   }else{
+    setDetections([]);setDetectionWarning('Saved detection history is temporarily unavailable. Your conversations are still available.');
+   }
    setSelectedId(current=>current&&items.some(item=>item.id===current)?current:(items[0]?.id||null));
   }catch(cause){setError(cause instanceof Error?cause.message:'Could not load assistant history.');}
   finally{setLoading(false)}
@@ -121,6 +129,7 @@ export default function AssistantPage(){
      <button className="assistant-history-select" onClick={()=>selectConversation(item.id)}><span>{item.title}</span><small>{labelFor(item.incident_type)}</small></button>
      <button className="assistant-delete" title="Delete conversation" aria-label={`Delete ${item.title}`} onClick={()=>void removeConversation(item)}><Trash2 size={14}/></button>
     </div>):<div className="assistant-muted">Your saved conversations will appear here.</div>}
+    {detectionWarning&&<div className="assistant-muted" role="status">{detectionWarning}</div>}
     <div className="assistant-sidebar-note"><ShieldCheck size={15}/>Conversation history is linked to your signed-in account.</div>
    </aside>
    <section className="assistant-chat panel" aria-label="FireGuard AI chat">
