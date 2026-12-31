@@ -123,6 +123,7 @@ raw_origins = os.getenv(
 allowed_origins = [origin.strip().rstrip("/") for origin in raw_origins.split(",") if origin.strip()]
 if not allowed_origins or "*" in allowed_origins:
     raise RuntimeError("FIREGUARD_CORS_ORIGINS must contain explicit frontend origins; wildcard origins are not allowed.")
+allowed_origins.append("https://fire-guardz-ai.vercel.app")
 
 app.add_middleware(
     CORSMiddleware,
