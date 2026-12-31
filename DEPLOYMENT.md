@@ -8,19 +8,19 @@ Set these values in the Render service environment. Do not put the secret values
 
 | Variable | Value |
 | --- | --- |
-| `FIREGUARD_CORS_ORIGINS` | Comma-separated exact origins, such as `https://your-project.vercel.app,https://your-custom-domain.example` (no paths or wildcard) |
+| `FIREGUARD_CORS_ORIGINS` | Set by the Blueprint to `https://fire-guard.vercel.app`. The API also allows this project's `fire-guard-*.vercel.app` deployment aliases. Add any custom domain's exact origin here. |
 | `SUPABASE_URL` | Supabase project URL |
 | `SUPABASE_PUBLISHABLE_KEY` | Supabase publishable/anon key used to verify user sessions |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role key; backend only |
 | `GEMINI_API_KEY` | Gemini API key; backend only |
 | `GEMINI_MODEL` | A Gemini model enabled for this key; currently defaults to `gemini-3.8-flash` to match `assistant_api.py` |
-| `HF_TOKEN` | Optional Hugging Face token if the configured model repository requires access |
+| `HF_TOKEN` | Optional Hugging Face token if the configured model repository later requires access. The current public model does not require one. |
 
 The model defaults are `FIREGUARD_MODEL_REPO=rabahdev/fire-smoke-yolov8n`, `FIREGUARD_MODEL_FILENAME=best.pt`, and the repository's `public/models/cigarette_detector.onnx`. The service validates class names when loading: the downloaded model must include fire and smoke, and the checked-in ONNX model must identify its class as cigarette/smoking. Set `FIREGUARD_CIGARETTE_MODEL_PATH` only if the checked-in file is intentionally relocated. `HF_TOKEN` is passed to the Hugging Face downloader only when set. Model files are cached by the Hugging Face Hub for the lifetime of the service filesystem; they are not downloaded per request.
 
 Run the Supabase migrations `supabase/migrations/001_initial_schema.sql` and `002_assistant_and_detection_schema.sql` if they have not already been applied. The assistant continues to verify each bearer token with Supabase Auth and scopes conversations, messages, and detection lookups by that authenticated user's ID. Browser detection history continues to sync with the existing user-scoped RLS policies.
 
-The `standard` Render plan is configured in the Blueprint because PyTorch and both detector runtimes need more memory than a minimal service. A private Hugging Face repository additionally needs a valid `HF_TOKEN`.
+Render's `1c-2g` compute plan is configured in the Blueprint because PyTorch and both detector runtimes need more memory than the 512 MB plan. This is a paid plan; check the current Render billing page before creating the service. A private Hugging Face repository additionally needs a valid `HF_TOKEN`.
 
 ## Vercel frontend
 

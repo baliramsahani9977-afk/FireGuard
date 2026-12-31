@@ -9,6 +9,7 @@ export const FIREGUARD_API_URL = configuredUrl.replace(/\/+$/, '');
 let backendStatus: BackendStatus = { state: 'checking', message: 'Checking Python detection backend' };
 const listeners = new Set<() => void>();
 let healthTimer: number | undefined;
+let healthCheckRunning = false;
 
 function publish(status: BackendStatus) {
   backendStatus = status;
@@ -43,7 +44,7 @@ export async function fetchBackend(url: string, init: RequestInit = {}, timeoutM
     return await fetch(url, { ...init, signal: controller.signal });
   } catch (error) {
     if (error instanceof Error && (error.name === 'AbortError' || error instanceof TypeError)) {
-      throw new BackendUnavailableError(`Cannot reach the FireGuard API at ${FIREGUARD_API_URL}. Check its status and CORS settings.`);
+      throw new BackendUnavailableError(`The FireGuard API at ${FIREGUARD_API_URL} did not respond. It may be waking up or unavailable; check the Render service and its allowed CORS origin.`);
     }
     throw error;
   } finally {
@@ -63,8 +64,13 @@ async function responseDetail(response: Response, fallback: string): Promise<str
 }
 
 export async function checkBackend() {
+  if (healthCheckRunning) return;
+  healthCheckRunning = true;
+  publish({ state: 'checking', message: 'Waiting for the Render backend; a sleeping service may take up to 90 seconds to wake' });
   try {
-    const response = await fetchBackend(`${FIREGUARD_API_URL}/health`, {}, 5000);
+    // Render may take close to a minute to wake a sleeping instance. Keep the
+    // UI in a checking state during that window instead of reporting offline.
+    const response = await fetchBackend(`${FIREGUARD_API_URL}/health`, {}, 90000);
     if (!response.ok) throw new Error(`Backend health check returned HTTP ${response.status}.`);
     const health = await response.json() as { status?: unknown; model_loaded?: unknown; model_errors?: Record<string, unknown> };
     if (health.status === 'starting') {
@@ -83,13 +89,15 @@ export async function checkBackend() {
   } catch (error) {
     if (isBackendUnavailableError(error)) publish({ state: 'offline', message: error.message });
     else publish({ state: 'model-error', message: error instanceof Error ? error.message : 'Backend health check failed' });
+  } finally {
+    healthCheckRunning = false;
   }
 }
 
 export function startBackendHealthChecks() {
   if (typeof window === 'undefined' || healthTimer !== undefined) return;
   void checkBackend();
-  healthTimer = window.setInterval(() => void checkBackend(), 10000);
+  healthTimer = window.setInterval(() => void checkBackend(), 15000);
 }
 
 function hazardFromLabel(label: unknown): Hazard | null {

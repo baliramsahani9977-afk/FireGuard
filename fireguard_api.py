@@ -116,7 +116,10 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="FireGuard AI Detection API", lifespan=lifespan)
 
-raw_origins = os.getenv("FIREGUARD_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+raw_origins = os.getenv(
+    "FIREGUARD_CORS_ORIGINS",
+    "https://fire-guard.vercel.app,http://localhost:5173,http://127.0.0.1:5173",
+)
 allowed_origins = [origin.strip().rstrip("/") for origin in raw_origins.split(",") if origin.strip()]
 if not allowed_origins or "*" in allowed_origins:
     raise RuntimeError("FIREGUARD_CORS_ORIGINS must contain explicit frontend origins; wildcard origins are not allowed.")
@@ -124,7 +127,11 @@ if not allowed_origins or "*" in allowed_origins:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    # Vercel assigns project deployments aliases such as
+    # fire-guard-git-master-<team>.vercel.app. Keep this restricted to this
+    # project's hostname prefix; do not use a wildcard origin.
+    allow_origin_regex=r"https://fire-guard(?:-[a-z0-9-]+)?\.vercel\.app",
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Accept"],
     allow_credentials=False,
 )
